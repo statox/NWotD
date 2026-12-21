@@ -8,7 +8,13 @@ OS="${NWOTD_OS:-$(uname -s)}"
 
 # Config
 WALLPAPER_DIR="$HOME/.wallpaper"
-ZOOM_BACKGROUND_PATH="$HOME/.zoom/data/VirtualBkgnd_Custom/{a9e6f18c-18d7-4d29-a4b9-758f3f87256b}"
+# Zoom custom virtual background file. Add a custom background in Zoom first,
+# then replace the {...} part with the name of the file Zoom created.
+if [ "$OS" = "Darwin" ]; then
+    ZOOM_BACKGROUND_PATH="$HOME/Library/Application Support/zoom.us/data/VirtualBkgnd_Custom/{REPLACE-WITH-YOUR-BACKGROUND-ID}"
+else
+    ZOOM_BACKGROUND_PATH="$HOME/.zoom/data/VirtualBkgnd_Custom/{a9e6f18c-18d7-4d29-a4b9-758f3f87256b}"
+fi
 TODAY_WP_PATH="${WALLPAPER_DIR}/today_wallpaper"
 APOD_API_KEY="DEMO_KEY" # A key can be generated at https://api.nasa.gov
                         # But the DEMO_KEY allows for 50 calls/day and 30 calls/hour from the same IP
@@ -124,6 +130,11 @@ setWallpaper() {
 setZoomBackground() {
     if ( ! $do_zoom ); then
         echom 'Skip zoom update'
+        return 0;
+    fi
+
+    if [ ! -f "$ZOOM_BACKGROUND_PATH" ]; then
+        echom "Zoom background file not found: $ZOOM_BACKGROUND_PATH. Add a custom background in Zoom first, then set ZOOM_BACKGROUND_PATH in index.sh"
         return 0;
     fi
 

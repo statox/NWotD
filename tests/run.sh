@@ -92,6 +92,36 @@ test_setWallpaper_linux() {
     assert_contains "$(cat "$CALLS")" "feh --bg-scale $TODAY_WP_PATH" "setWallpaper_linux_feh"
 }
 
+# --- Task 3: Zoom ------------------------------------------------------------------
+
+test_zoom_default_path_darwin() {
+    NWOTD_OS=Darwin load
+    assert_contains "$ZOOM_BACKGROUND_PATH" "Library/Application Support/zoom.us/data/VirtualBkgnd_Custom/" "zoom_default_path_darwin"
+}
+
+test_zoom_missing_target_skips() {
+    NWOTD_OS=Darwin load
+    do_zoom=true
+    ZOOM_BACKGROUND_PATH="$TMP/nope/{x}"
+    echo abc > "$TODAY_WP_PATH"
+    local out
+    out=$(setZoomBackground 2>&1)
+    assert_eq 0 "$?" "zoom_missing_target_returns_0"
+    assert_contains "$out" "custom background in Zoom" "zoom_missing_target_message"
+    assert_not_ok "zoom_missing_target_no_file" test -e "$ZOOM_BACKGROUND_PATH"
+}
+
+test_zoom_copies_when_target_exists() {
+    NWOTD_OS=Darwin load
+    do_zoom=true
+    mkdir -p "$TMP/zoom dir"
+    ZOOM_BACKGROUND_PATH="$TMP/zoom dir/{x}"
+    echo old > "$ZOOM_BACKGROUND_PATH"
+    echo abc > "$TODAY_WP_PATH"
+    setZoomBackground > /dev/null
+    assert_eq abc "$(cat "$ZOOM_BACKGROUND_PATH")" "zoom_copies_when_target_exists"
+}
+
 # --- runner -------------------------------------------------------------------
 
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
