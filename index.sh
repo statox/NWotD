@@ -27,7 +27,7 @@ do
         ?)   echo "Usage: [-f] force [-z] (update zoom) [-w] (update wallpaper)"
              echo '      -f: By default the script doesnt run if $TODAY_WP_PATH is less than 12h old, -f prevents that'
              echo '      -z: Update the $ZOOM_BACKGROUND_PATH file'
-             echo '      -w: Update the wallpaper with feh'
+             echo '      -w: Update the wallpaper (feh on Linux, System Events on macOS)'
             exit 2;;
     esac
 done
@@ -88,12 +88,14 @@ downloadImage() {
     imagePath="${WALLPAPER_DIR}/${imageName}"
     if [ -f "$imagePath" ]; then
         echom "Image already exists $imagePath"
+        touch "$imagePath" # Keep it out of deleteOldWallpapers while it is in use
     else
         echom "Download new image to $imagePath"
         curl -s "$imageURL" > "$imagePath"
     fi
 
     if fileIsImage "$imagePath" ; then
+        TODAY_IMAGE_PATH="$imagePath"
         cp "$imagePath" "$TODAY_WP_PATH"
         return 0
     fi
@@ -109,7 +111,13 @@ setWallpaper() {
     fi
 
     echom 'Update wallpaper'
-    feh --bg-scale "$TODAY_WP_PATH"
+    if [ "$OS" = "Darwin" ]; then
+        # Use the dated file: macOS caches wallpapers by path and would not
+        # refresh a file overwritten in place
+        osascript -e "tell application \"System Events\" to tell every desktop to set picture to POSIX file \"$TODAY_IMAGE_PATH\""
+    else
+        feh --bg-scale "$TODAY_WP_PATH"
+    fi
     return 0;
 }
 

@@ -59,6 +59,39 @@ test_fileIsOld_linux_uses_stat_c() {
     assert_contains "$(cat "$CALLS")" "stat -c %Y" "fileIsOld_linux_uses_stat_c"
 }
 
+# --- Task 2: wallpaper ----------------------------------------------------------
+
+# 1x1 PNG
+PNG_B64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+test_download_touches_existing_image() {
+    NWOTD_OS=Darwin load
+    stub curl 'case "$*" in *api.nasa.gov*) echo "{\"media_type\":\"image\",\"url\":\"https://x/img.jpg\"}";; *) exit 1;; esac'
+    echo "$PNG_B64" | base64 -d > "$WALLPAPER_DIR/img.jpg"
+    touch -t 202001010000 "$WALLPAPER_DIR/img.jpg"
+    downloadImage > /dev/null
+    assert_eq "$WALLPAPER_DIR/img.jpg" "$TODAY_IMAGE_PATH" "download_sets_TODAY_IMAGE_PATH"
+    assert_not_ok "download_touches_existing_image" fileIsOld "$WALLPAPER_DIR/img.jpg"
+}
+
+test_setWallpaper_darwin() {
+    NWOTD_OS=Darwin load
+    stub osascript
+    do_wallpaper=true
+    TODAY_IMAGE_PATH="/tmp/a b.jpg"
+    setWallpaper > /dev/null
+    assert_contains "$(cat "$CALLS")" 'set picture to POSIX file "/tmp/a b.jpg"' "setWallpaper_darwin_path"
+    assert_contains "$(cat "$CALLS")" 'every desktop' "setWallpaper_darwin_every_desktop"
+}
+
+test_setWallpaper_linux() {
+    NWOTD_OS=Linux load
+    stub feh
+    do_wallpaper=true
+    setWallpaper > /dev/null
+    assert_contains "$(cat "$CALLS")" "feh --bg-scale $TODAY_WP_PATH" "setWallpaper_linux_feh"
+}
+
 # --- runner -------------------------------------------------------------------
 
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
