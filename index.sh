@@ -2,6 +2,10 @@
 
 set -e
 
+# OS detection: "Darwin" is macOS, anything else follows the Linux path.
+# NWOTD_OS overrides the detection (used by tests).
+OS="${NWOTD_OS:-$(uname -s)}"
+
 # Config
 WALLPAPER_DIR="$HOME/.wallpaper"
 ZOOM_BACKGROUND_PATH="$HOME/.zoom/data/VirtualBkgnd_Custom/{a9e6f18c-18d7-4d29-a4b9-758f3f87256b}"
@@ -49,7 +53,11 @@ fileIsOld() {
 
     # Get modification time in seconds since epoch
     local mod_time
-    mod_time=$(stat -c "%Y" "$filepath")
+    if [ "$OS" = "Darwin" ]; then
+        mod_time=$(stat -f %m "$filepath")
+    else
+        mod_time=$(stat -c "%Y" "$filepath")
+    fi
     local now
     now=$(date +%s)
     local twelve_four_hours=$((12 * 60 * 60))
@@ -142,15 +150,22 @@ stopIfNeeded() {
     fi
 }
 
-echom "New execution"
+main() {
+    echom "New execution"
 
-checkWallpaperDirectory
-stopIfNeeded
+    checkWallpaperDirectory
+    stopIfNeeded
 
-downloadImage
+    downloadImage
 
-setWallpaper
-setZoomBackground
-deleteOldWallpapers
+    setWallpaper
+    setZoomBackground
+    deleteOldWallpapers
 
-echom 'Done'
+    echom 'Done'
+}
+
+# Only run when executed, not when sourced (tests source this file)
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    main
+fi
