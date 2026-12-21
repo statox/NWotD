@@ -122,12 +122,41 @@ test_zoom_copies_when_target_exists() {
     assert_eq abc "$(cat "$ZOOM_BACKGROUND_PATH")" "zoom_copies_when_target_exists"
 }
 
+# --- Final review fix: wallpaper failure on macOS must not be fatal ----------------
+
+test_setWallpaper_darwin_failure_is_not_fatal() {
+    NWOTD_OS=Darwin load
+    stub osascript 'exit 1'
+    do_wallpaper=true
+    TODAY_IMAGE_PATH="$TMP/img.jpg"
+    echo abc > "$TODAY_WP_PATH"
+    local out status
+    out=$(set -e; setWallpaper 2>&1); status=$?
+    assert_eq 0 "$status" "wallpaper_failure_returns_0"
+    assert_contains "$out" "Automation" "wallpaper_failure_hint"
+    assert_ok "wallpaper_failure_allows_retry" fileIsOld "$TODAY_WP_PATH"
+}
+
+test_main_updates_zoom_when_wallpaper_fails() {
+    NWOTD_OS=Darwin load
+    stub curl 'case "$*" in *api.nasa.gov*) echo "{\"media_type\":\"image\",\"url\":\"https://x/img.jpg\"}";; *) exit 1;; esac'
+    stub osascript 'exit 1'
+    echo "$PNG_B64" | base64 -d > "$WALLPAPER_DIR/img.jpg"
+    mkdir -p "$TMP/zoom"
+    ZOOM_BACKGROUND_PATH="$TMP/zoom/{x}"
+    echo old > "$ZOOM_BACKGROUND_PATH"
+    do_wallpaper=true; do_zoom=true; force=true
+    ( set -e; main ) > /dev/null 2>&1
+    assert_eq 0 "$?" "main_exit_0_when_wallpaper_fails"
+    assert_ok "main_zoom_updated_when_wallpaper_fails" cmp -s "$WALLPAPER_DIR/img.jpg" "$ZOOM_BACKGROUND_PATH"
+}
+
 # --- runner -------------------------------------------------------------------
 
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
-    if ! ( setup; "$t"; exit 0 ) < /dev/null; then
-        fail "$t" "test aborted (non-zero exit)"
-    fi
+    # Not inside an `if`: bash would disable set -e for everything in the condition
+    ( setup; "$t"; exit 0 ) < /dev/null
+    if [ $? -ne 0 ]; then fail "$t" "test aborted (non-zero exit)"; fi
 done
 
 if [ -s "$RESULTS" ]; then

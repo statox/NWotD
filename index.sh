@@ -120,7 +120,11 @@ setWallpaper() {
     if [ "$OS" = "Darwin" ]; then
         # Use the dated file: macOS caches wallpapers by path and would not
         # refresh a file overwritten in place
-        osascript -e "tell application \"System Events\" to tell every desktop to set picture to POSIX file \"$TODAY_IMAGE_PATH\""
+        if ! osascript -e "tell application \"System Events\" to tell every desktop to set picture to POSIX file \"$TODAY_IMAGE_PATH\""; then
+            echom 'Failed to set wallpaper. Allow control of System Events in System Settings > Privacy & Security > Automation'
+            # Mark today's file as old so the next run retries instead of waiting 12h
+            touch -t 197001010000 "$TODAY_WP_PATH"
+        fi
     else
         feh --bg-scale "$TODAY_WP_PATH"
     fi
