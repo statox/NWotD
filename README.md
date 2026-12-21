@@ -1,6 +1,6 @@
 # Nasa Wallpaper of the Day 🚀
 
-Set the [Nasa Picture of the Day](https://apod.nasa.gov/apod/astropix.html) as your wallpaper, zoom background and Teams background!
+Set the [Nasa Picture of the Day](https://science.nasa.gov/apod/) as your wallpaper, zoom background and Teams background!
 
 ## Requirements
 
@@ -9,7 +9,7 @@ This script runs on Linux and macOS.
 - Linux: tested only on Ubuntu >= `24.04` with [i3wm](https://i3wm.org/) >= `4.23`
 - macOS: nothing extra to install, `jq` and `curl` ship with recent macOS. The wallpaper is set through System Events instead of `feh`.
 
-- [`jq`](https://jqlang.github.io/jq/) Used to parse the APOD API output. Could probably be replaced by a simple regex but eh 🤷
+- [`jq`](https://jqlang.github.io/jq/) Used to parse the APOD feed (`science.nasa.gov/wp-json/wp/v2/apod-basic`, no API key needed). When the feed is down or today's APOD is a video, the previous image is kept.
 - (Optional, Linux) [`feh`](https://feh.finalrewind.org/) Used to set up the desktop wallpaper. For now this is only tested on i3, for Gnome `man feh` recommends using `gsettings set org.gnome.desktop.background picture-uri file:///path` instead.
 - (Optional) [`zoom`](https://zoom.us/) This program can change the virtual background you use on zoom
 - (Optional)(Experimental) [`teams-for-linux`](https://github.com/IsmaelMartinez/teams-for-linux) This program can change the virtual background you use on Teams. **This is highly experimental, refer to [`./teams/README.md`](./teams/README.md) for more details.**

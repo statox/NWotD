@@ -16,9 +16,9 @@ else
     ZOOM_BACKGROUND_PATH="$HOME/.zoom/data/VirtualBkgnd_Custom/{a9e6f18c-18d7-4d29-a4b9-758f3f87256b}"
 fi
 TODAY_WP_PATH="${WALLPAPER_DIR}/today_wallpaper"
-APOD_API_KEY="DEMO_KEY" # A key can be generated at https://api.nasa.gov
-                        # But the DEMO_KEY allows for 50 calls/day and 30 calls/hour from the same IP
-                        # Which is good enough for a simple daily/hourly wallpaper change
+# Latest APOD entry. The legacy api.nasa.gov APOD API was retired in December 2026.
+# No API key needed. Note: "url" is the article page, the image is in "hdurl".
+APOD_FEED_URL="https://science.nasa.gov/wp-json/wp/v2/apod-basic?per_page=1"
 
 # Arguments
 force=false
@@ -76,19 +76,26 @@ fileIsOld() {
     return 1
 }
 
-APOD_API_URL="https://api.nasa.gov/planetary/apod?api_key=$APOD_API_KEY"
+# Download today's image. Returns 1 (and changes nothing) when the feed is
+# unavailable, today's entry is not an image, or the download is not an image.
 downloadImage() {
-    todayDetails=$(curl -s "$APOD_API_URL")
-    media_type=$(jq -r '.media_type' <<< "$todayDetails" )
-    tries=1
-    while [ "$media_type" != 'image' ] && [ $tries -lt 3 ]; do
-        ((tries++))
-        echo 'Today\s media is not an image, fetching a random one'
-        APOD_API_URL="https://api.nasa.gov/planetary/apod?api_key=$APOD_API_KEY&count=1"
-        todayDetails=$(curl -s "$APOD_API_URL" | jq first)
-        media_type=$(jq -r '.media_type' <<< "$todayDetails" )
-    done
-    imageURL=$(jq -r '.url' <<< "$todayDetails" )
+    local todayDetails media_type imageURL imageName
+    if ! todayDetails=$(curl -sf -m 60 "$APOD_FEED_URL"); then
+        echom "APOD feed unavailable: $APOD_FEED_URL"
+        return 1
+    fi
+    if ! media_type=$(jq -er '.[0].media_type' <<< "$todayDetails" 2>/dev/null); then
+        echom "Unexpected answer from the APOD feed"
+        return 1
+    fi
+    if [ "$media_type" != 'image' ]; then
+        echom "Today's APOD is not an image ($media_type)"
+        return 1
+    fi
+    if ! imageURL=$(jq -er '.[0].hdurl' <<< "$todayDetails" 2>/dev/null); then
+        echom "No image URL in the APOD feed"
+        return 1
+    fi
     imageName=${imageURL//*\//} # Replace everything until last slash by nothing
 
     imagePath="${WALLPAPER_DIR}/${imageName}"
@@ -97,7 +104,11 @@ downloadImage() {
         touch "$imagePath" # Keep it out of deleteOldWallpapers while it is in use
     else
         echom "Download new image to $imagePath"
-        curl -s "$imageURL" > "$imagePath"
+        if ! curl -sf -m 300 "$imageURL" > "$imagePath"; then
+            echom "Failed to download $imageURL"
+            rm -f "$imagePath"
+            return 1
+        fi
     fi
 
     if fileIsImage "$imagePath" ; then
@@ -106,7 +117,8 @@ downloadImage() {
         return 0
     fi
 
-    echo "$imagePath is not an image"
+    echom "$imagePath is not an image"
+    rm -f "$imagePath"
     return 1;
 }
 
@@ -179,7 +191,10 @@ main() {
     checkWallpaperDirectory
     stopIfNeeded
 
-    downloadImage
+    if ! downloadImage; then
+        echom 'Keeping the previous image'
+        exit 0
+    fi
 
     setWallpaper
     setZoomBackground

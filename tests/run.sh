@@ -4,6 +4,8 @@
 
 REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 RESULTS=$(mktemp)
+# 1x1 PNG
+PNG_B64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1: $2"; echo "$1" >> "$RESULTS"; }
@@ -59,14 +61,24 @@ test_fileIsOld_linux_uses_stat_c() {
     assert_contains "$(cat "$CALLS")" "stat -c %Y" "fileIsOld_linux_uses_stat_c"
 }
 
+# stub_feed <image|video|down>: fake the science.nasa.gov APOD feed.
+# The image itself (https://x/img.jpg) is served as a real PNG.
+stub_feed() {
+    local feed
+    case "$1" in
+        image) feed='echo "[{\"media_type\":\"image\",\"url\":\"https://science.nasa.gov/page/\",\"hdurl\":\"https://x/img.jpg\"}]"' ;;
+        video) feed='echo "[{\"media_type\":\"video\",\"url\":\"https://science.nasa.gov/page/\"}]"' ;;
+        down)  feed='echo "upstream connect error"; exit 22' ;;
+    esac
+    stub curl "case \"\$*\" in *apod-basic*) $feed;; *img.jpg*) echo '$PNG_B64' | base64 -d;; *) exit 1;; esac"
+}
+
 # --- Task 2: wallpaper ----------------------------------------------------------
 
-# 1x1 PNG
-PNG_B64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 
 test_download_touches_existing_image() {
     NWOTD_OS=Darwin load
-    stub curl 'case "$*" in *api.nasa.gov*) echo "{\"media_type\":\"image\",\"url\":\"https://x/img.jpg\"}";; *) exit 1;; esac'
+    stub_feed image
     echo "$PNG_B64" | base64 -d > "$WALLPAPER_DIR/img.jpg"
     touch -t 202001010000 "$WALLPAPER_DIR/img.jpg"
     downloadImage > /dev/null
@@ -139,7 +151,7 @@ test_setWallpaper_darwin_failure_is_not_fatal() {
 
 test_main_updates_zoom_when_wallpaper_fails() {
     NWOTD_OS=Darwin load
-    stub curl 'case "$*" in *api.nasa.gov*) echo "{\"media_type\":\"image\",\"url\":\"https://x/img.jpg\"}";; *) exit 1;; esac'
+    stub_feed image
     stub osascript 'exit 1'
     echo "$PNG_B64" | base64 -d > "$WALLPAPER_DIR/img.jpg"
     mkdir -p "$TMP/zoom"
@@ -149,6 +161,49 @@ test_main_updates_zoom_when_wallpaper_fails() {
     ( set -e; main ) > /dev/null 2>&1
     assert_eq 0 "$?" "main_exit_0_when_wallpaper_fails"
     assert_ok "main_zoom_updated_when_wallpaper_fails" cmp -s "$WALLPAPER_DIR/img.jpg" "$ZOOM_BACKGROUND_PATH"
+}
+
+# --- New APOD feed (science.nasa.gov) -------------------------------------------------
+
+test_download_uses_hdurl_from_new_feed() {
+    NWOTD_OS=Darwin load
+    stub_feed image
+    downloadImage > /dev/null
+    assert_eq "$WALLPAPER_DIR/img.jpg" "$TODAY_IMAGE_PATH" "feed_image_saved_under_hdurl_name"
+    assert_ok "feed_image_is_image" fileIsImage "$WALLPAPER_DIR/img.jpg"
+    assert_contains "$(cat "$CALLS")" "https://science.nasa.gov/wp-json/wp/v2/apod-basic?per_page=1" "feed_url"
+}
+
+# run_main_expecting_previous_image <case>: the previous image must be kept
+run_main_expecting_previous_image() {
+    stub osascript
+    echo prev > "$TODAY_WP_PATH"
+    do_wallpaper=true; force=true
+    local out status
+    out=$( (set -e; main) 2>&1 ); status=$?
+    assert_eq 0 "$status" "$1_exit_0"
+    assert_eq prev "$(cat "$TODAY_WP_PATH")" "$1_keeps_previous_image"
+    assert_contains "$out" "Keeping the previous image" "$1_message"
+    case "$(cat "$CALLS")" in *osascript*) fail "$1_no_wallpaper_change" "osascript was called" ;; *) pass "$1_no_wallpaper_change" ;; esac
+}
+
+test_main_keeps_previous_image_when_video() {
+    NWOTD_OS=Darwin load
+    stub_feed video
+    run_main_expecting_previous_image video
+}
+
+test_main_keeps_previous_image_when_feed_down() {
+    NWOTD_OS=Darwin load
+    stub_feed down
+    run_main_expecting_previous_image feed_down
+}
+
+test_main_keeps_previous_image_when_download_is_not_an_image() {
+    NWOTD_OS=Darwin load
+    stub curl 'case "$*" in *apod-basic*) echo "[{\"media_type\":\"image\",\"hdurl\":\"https://x/img.jpg\"}]";; *) echo "<html>oops</html>";; esac'
+    run_main_expecting_previous_image not_image
+    assert_not_ok "not_image_junk_removed" test -e "$WALLPAPER_DIR/img.jpg"
 }
 
 # --- runner -------------------------------------------------------------------
