@@ -22,6 +22,31 @@ setup() {
     CALLS="$TMP/calls.log"
     touch "$CALLS"
     stub curl "echo offline; exit 1"
+    # Never touch the real WallpaperAgent from the tests
+    stub killall
+    stub pgrep 'echo $$' # A new pid each time: the agent looks restarted
+    stub sleep
+}
+
+STORE_REL='Library/Application Support/com.apple.wallpaper/Store/Index.plist'
+
+# make_store: wallpaper store where a Space and a display have their own picture
+make_store() {
+    mkdir -p "$(dirname "$HOME/$STORE_REL")"
+    cat > "$HOME/$STORE_REL" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>AllSpacesAndDisplays</key>
+    <dict><key>Idle</key><string>screensaver</string><key>Type</key><string>idle</string></dict>
+    <key>Displays</key>
+    <dict><key>D1</key><dict><key>Type</key><string>individual</string></dict></dict>
+    <key>Spaces</key>
+    <dict><key>S1</key><dict><key>Default</key><dict/></dict></dict>
+</dict>
+</plist>
+PLIST
 }
 
 # stub <name> [body]: fake command that logs "<name> <args>" to $CALLS, then runs body
@@ -88,12 +113,54 @@ test_download_touches_existing_image() {
 
 test_setWallpaper_darwin() {
     NWOTD_OS=Darwin load
+    make_store
     stub osascript
     do_wallpaper=true
     TODAY_IMAGE_PATH="/tmp/a b.jpg"
-    setWallpaper > /dev/null
-    assert_contains "$(cat "$CALLS")" 'set picture to POSIX file "/tmp/a b.jpg"' "setWallpaper_darwin_path"
-    assert_contains "$(cat "$CALLS")" 'every desktop' "setWallpaper_darwin_every_desktop"
+    local out
+    out=$(setWallpaper 2>&1)
+    assert_contains "$(cat "$CALLS")" "write $HOME/$STORE_REL /tmp/a b.jpg" "setWallpaper_darwin_writes_store"
+    assert_contains "$(cat "$CALLS")" "killall WallpaperAgent" "setWallpaper_darwin_restarts_agent"
+    assert_contains "$(cat "$CALLS")" "check $HOME/$STORE_REL /tmp/a b.jpg" "setWallpaper_darwin_checks_store"
+    assert_ok "setWallpaper_darwin_backup" test -f "$HOME/$STORE_REL.nwotd-backup"
+    case "$out" in *Failed*) fail "setWallpaper_darwin_no_error" "$out" ;; *) pass "setWallpaper_darwin_no_error" ;; esac
+}
+
+test_setWallpaper_darwin_write_failure_keeps_agent() {
+    NWOTD_OS=Darwin load
+    make_store
+    stub osascript 'exit 1'
+    do_wallpaper=true
+    TODAY_IMAGE_PATH="/tmp/a.jpg"
+    setWallpaper > /dev/null 2>&1
+    case "$(cat "$CALLS")" in *killall*) fail "write_failure_no_restart" "agent restarted" ;; *) pass "write_failure_no_restart" ;; esac
+}
+
+# Real osascript on a throwaway store: only possible on macOS
+test_store_rewrite() {
+    if [ "$(uname -s)" != Darwin ]; then echo "SKIP store_rewrite (macOS only)"; return; fi
+    make_store
+    local js="$REPO/macos-wallpaper.js" store="$HOME/$STORE_REL" url
+    assert_not_ok "store_check_before" osascript -l JavaScript "$js" check "$store" "/tmp/a b.jpg" 2>/dev/null
+    assert_ok "store_write" osascript -l JavaScript "$js" write "$store" "/tmp/a b.jpg"
+    assert_ok "store_check_after" osascript -l JavaScript "$js" check "$store" "/tmp/a b.jpg"
+    assert_not_ok "store_check_other_picture" osascript -l JavaScript "$js" check "$store" "/tmp/other.jpg" 2>/dev/null
+    assert_eq '{}' "$(plutil -extract Spaces json -o - "$store")" "store_spaces_cleared"
+    assert_eq '{}' "$(plutil -extract Displays json -o - "$store")" "store_displays_cleared"
+    assert_eq screensaver "$(plutil -extract AllSpacesAndDisplays.Idle raw -o - "$store")" "store_screensaver_kept"
+    for key in AllSpacesAndDisplays SystemDefault; do
+        url=$(plutil -extract $key.Desktop.Content.Choices.0.Configuration raw -o - "$store" | base64 -d | plutil -extract url.relative raw -o - -)
+        assert_eq 'file:///tmp/a%20b.jpg' "$url" "store_${key}_picture"
+    done
+}
+
+test_store_unknown_layout_is_untouched() {
+    if [ "$(uname -s)" != Darwin ]; then echo "SKIP store_unknown_layout (macOS only)"; return; fi
+    local store="$TMP/Index.plist"
+    echo '<plist version="1.0"><dict><key>Other</key><true/></dict></plist>' > "$store"
+    cp "$store" "$store.orig"
+    assert_not_ok "store_unknown_layout_refused" osascript -l JavaScript "$REPO/macos-wallpaper.js" write "$store" /tmp/a.jpg 2>/dev/null
+    assert_ok "store_unknown_layout_untouched" cmp -s "$store" "$store.orig"
 }
 
 test_setWallpaper_linux() {
@@ -145,7 +212,7 @@ test_setWallpaper_darwin_failure_is_not_fatal() {
     local out status
     out=$(set -e; setWallpaper 2>&1); status=$?
     assert_eq 0 "$status" "wallpaper_failure_returns_0"
-    assert_contains "$out" "Automation" "wallpaper_failure_hint"
+    assert_contains "$out" "Failed to set wallpaper" "wallpaper_failure_message"
     assert_ok "wallpaper_failure_allows_retry" fileIsOld "$TODAY_WP_PATH"
 }
 

@@ -6,12 +6,14 @@ set -e
 # NWOTD_OS overrides the detection (used by tests).
 OS="${NWOTD_OS:-$(uname -s)}"
 
+SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
+
 # Config
 WALLPAPER_DIR="$HOME/.wallpaper"
 # Zoom custom virtual background file. Add a custom background in Zoom first,
 # then replace the {...} part with the name of the file Zoom created.
 if [ "$OS" = "Darwin" ]; then
-    ZOOM_BACKGROUND_PATH="$HOME/Library/Application Support/zoom.us/data/VirtualBkgnd_Custom/{REPLACE-WITH-YOUR-BACKGROUND-ID}"
+    ZOOM_BACKGROUND_PATH="$HOME/Library/Application Support/zoom.us/data/VirtualBkgnd_Custom/8DEF0032-0BD6-4FAC-A35B-CE9E9337165F"
 else
     ZOOM_BACKGROUND_PATH="$HOME/.zoom/data/VirtualBkgnd_Custom/{a9e6f18c-18d7-4d29-a4b9-758f3f87256b}"
 fi
@@ -33,7 +35,7 @@ do
         ?)   echo "Usage: [-f] force [-z] (update zoom) [-w] (update wallpaper)"
              echo '      -f: By default the script doesnt run if $TODAY_WP_PATH is less than 12h old, -f prevents that'
              echo '      -z: Update the $ZOOM_BACKGROUND_PATH file'
-             echo '      -w: Update the wallpaper (feh on Linux, System Events on macOS)'
+             echo '      -w: Update the wallpaper (feh on Linux, every Space on macOS)'
             exit 2;;
     esac
 done
@@ -122,6 +124,34 @@ downloadImage() {
     return 1;
 }
 
+# macOS: edit the wallpaper store, then restart WallpaperAgent, which reads it
+# when it starts. See macos-wallpaper.js for why System Events is not enough.
+setMacWallpaper() {
+    local store="$HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
+    local script="$SCRIPT_DIR/macos-wallpaper.js"
+    local oldPid newPid
+
+    if [ ! -f "$store" ]; then
+        echom "Wallpaper store not found (macOS 14 or later is needed): $store"
+        return 1
+    fi
+    cp "$store" "$store.nwotd-backup" || return 1
+    osascript -l JavaScript "$script" write "$store" "$1" || return 1
+
+    # launchd starts the agent again. (macOS refuses `launchctl kickstart` for it)
+    oldPid=$(pgrep -x WallpaperAgent || true)
+    killall WallpaperAgent || true
+    for _ in {1..20}; do
+        newPid=$(pgrep -x WallpaperAgent || true)
+        if [ -n "$newPid" ] && [ "$newPid" != "$oldPid" ]; then break; fi
+        sleep 0.5
+    done
+    sleep 2
+
+    # The agent also writes to the store: make sure it kept our change
+    osascript -l JavaScript "$script" check "$store" "$1" || return 1
+}
+
 setWallpaper() {
     if ( ! $do_wallpaper ); then
         echom 'Skip wallpaper update'
@@ -132,8 +162,8 @@ setWallpaper() {
     if [ "$OS" = "Darwin" ]; then
         # Use the dated file: macOS caches wallpapers by path and would not
         # refresh a file overwritten in place
-        if ! osascript -e "tell application \"System Events\" to tell every desktop to set picture to POSIX file \"$TODAY_IMAGE_PATH\""; then
-            echom 'Failed to set wallpaper. Allow control of System Events in System Settings > Privacy & Security > Automation'
+        if ! setMacWallpaper "$TODAY_IMAGE_PATH"; then
+            echom 'Failed to set wallpaper. The next run will try again'
             # Mark today's file as old so the next run retries instead of waiting 12h
             touch -t 197001010000 "$TODAY_WP_PATH"
         fi
